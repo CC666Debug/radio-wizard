@@ -496,7 +496,7 @@
     <form class="searchRow" id="searchForm" autocomplete="off">
       <label class="search">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--muted)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="q" type="search" enterkeyhint="search" placeholder="Station, genre, city…" aria-label="Search radio stations">
+        <input id="q" type="search" enterkeyhint="search" placeholder="Station, genre, city, or a stream link" aria-label="Search radio stations">
         <button class="iconBtn" id="clearQ" type="button" title="Clear" hidden>✕</button>
       </label>
       <button class="goBtn" type="submit">Search</button>
@@ -600,7 +600,7 @@
     <div class="hint" style="margin:2px 0 6px">Your own free helper (helper/ in RW's GitHub) keeps SoundCloud playing on speakers all night and keeps a copy of these backups for all your devices. Paste its link once on each device; it stays on this device only.</div>
     <div class="row" style="margin:0"><input class="field" id="helperLink" type="password" placeholder="https://rw-helper.….workers.dev/?k=…" autocapitalize="off" autocomplete="off" style="flex:1"><button type="button" id="helperSave">Save</button></div>
     <div class="hint" id="helperMsg" style="margin:4px 0 0"></div>
-    <div class="row" style="margin:6px 0 0;justify-content:flex-start;align-items:center;gap:8px"><small>Send changes</small><select class="field" id="helperEvery" style="width:auto"><option value="300">every 5 min</option><option value="900">every 15 min</option><option value="3600">every hour</option></select><button type="button" id="helperNow" hidden>⬆️ Send now</button></div></div>
+    <div class="row" style="margin:6px 0 0;justify-content:flex-start;align-items:center;gap:8px"><small>Send changes</small><select class="field" id="helperEvery" style="width:auto"><option value="300">every 5 min</option><option value="900">every 15 min</option><option value="3600">every hour</option></select><button type="button" id="helperNow" hidden>⬆️ Send now</button></div><div class="hint" id="helperErr" hidden></div></div>
   <div class="row" style="justify-content:flex-start"><button type="button" class="main" id="bkAll">⬇️ Back up everything</button><button type="button" id="bkFolder" hidden>📁 Other folder</button><button type="button" id="bkNoFolder" hidden>🚫 Stop folder</button><button type="button" id="bkRestore">⬆️ Restore files</button></div>
   <div class="row"><button type="button" class="main" id="bkClose">Close</button></div>
 </dialog>
@@ -639,7 +639,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.46.3';
+const VERSION = '1.47.0';
 // The player's height, so ‹ Back rows can stay right under it.
 (() => {
   const top = document.querySelector('header.top');
@@ -789,6 +789,34 @@ async function getJSON(url, o) {
   if (r.status >= 400) throw new Error('HTTP ' + r.status);
   return JSON.parse(r.text);
 }
+// Forgiving search for the lists RW searches itself: any word order, accents and punctuation ignored,
+// "deepspace" finds "Deep Space", and one wrong, missing or extra letter is fine in words of 4+ letters.
+const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+function oneOff(a, b) {   // at most one letter changed, added or left out
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, d = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++d > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return d + (a.length - i) + (b.length - j) <= 1;
+}
+// Keeps the matches, real ones first, otherwise in the list's own order.
+const byMatch = (list, hay, q) => list.map(x => [x, looseMatch(hay(x), q)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+// Gives 2 when every word is really there, 1 when it only matches with a letter off, 0 for no match (exact ones are listed first).
+function looseMatch(hay, q, minLen = 1) {
+  const words = fold(q).split(' ').filter(w => w.length >= minLen);
+  if (!words.length) return 2;
+  const h = fold(hay), hw = h.split(' '), joined = hw.join('');
+  let r = 2;
+  for (const w of words) {
+    if (h.includes(w) || joined.includes(w)) continue;
+    if (w.length >= 4 && hw.some(x => oneOff(x, w) || (x.length > w.length && oneOff(x.slice(0, w.length), w)))) { r = 1; continue; }
+    return 0;
+  }
+  return r;
+}
 
 // ── Directories ─────────────────────────────────
 // Each search gives back stations as { name, img, country, tags, codec, bitrate, pop, src: { src, url | rid } }.
@@ -811,6 +839,20 @@ const rbMap = s => ({
 });
 
 let somaList = null;
+// Each SomaFM channel's best MP3 (kbps by id), so favorites and playlists saved with the old 128k link play the best one too.
+let somaBest = readJSON('rw_soma_best', {});
+function somaLearn(list) {
+  const m = {};
+  for (const c of list || []) {
+    const best = (c.playlists || []).find(p => p.format === 'mp3' && p.quality === 'highest');
+    const kbps = best && +((best.url.match(/(\d{3})\.pls$/) || [])[1]);
+    if (kbps > 128) m[c.id] = kbps;
+  }
+  somaBest = m; safeSet('rw_soma_best', JSON.stringify(m)); safeSet('rw_soma_at', String(Date.now()));
+}
+const somaUp = u => { const m = String(u || '').match(/^(https?:\/\/ice\d*\.somafm\.com\/)([a-z0-9]+)-128-mp3$/); return m && somaBest[m[2]] ? m[1] + m[2] + '-' + somaBest[m[2]] + '-mp3' : ''; };
+if (Date.now() - (+safeGet('rw_soma_at') || 0) > 7 * 864e5)   // once a week, a few seconds after opening
+  setTimeout(() => getJSON('https://api.somafm.com/channels.json').then(d => { somaList = d.channels || []; somaLearn(somaList); }).catch(() => {}), 8000);
 const SOURCES = [
   {
     id: 'rb', name: 'Radio Browser', web: true, about: 'About 55,000 stations from everywhere',
@@ -884,11 +926,7 @@ const SOURCES = [
     async search(q) {
       const d = await getJSON('https://api.iheart.com/api/v3/search/all?maxRows=25&bundle=false&station=true&artist=false&track=false&playlist=false&podcast=false&keywords=' + encodeURIComponent(q));
       // iHeart pads its answer with stations that have nothing to do with the search: keep only real matches.
-      const words = q.toLowerCase().split(/\s+/).filter(w => w.length > 2);
-      return ((d.results && d.results.stations) || []).filter(s => {
-        const hay = (s.name + ' ' + s.description + ' ' + s.genre + ' ' + s.callLetters).toLowerCase();
-        return !words.length || words.every(w => hay.includes(w));
-      }).map(s => ({
+      return ((d.results && d.results.stations) || []).filter(s => looseMatch(s.name + ' ' + s.description + ' ' + s.genre + ' ' + s.callLetters, q, 3)).map(s => ({
         name: s.name, img: s.imageUrl, country: 'US', tags: [s.description, s.genre].filter(Boolean),
         pop: Math.round((s.normRank || 0) * 100), src: { src: 'iheart', rid: String(s.id) },
       }));
@@ -933,7 +971,7 @@ const SOURCES = [
         const genres = [...c.querySelectorAll('a[href^="/genres/"]')].map(a => a.textContent.trim()).filter(g => g && g !== 'Unspecified');
         const codec = ((c.querySelector('a[href^="/codecs/"]') || {}).textContent || '').trim();
         const listeners = parseInt(((c.querySelector('.card-footer') || {}).textContent || '0'), 10) || 0;
-        if (!words.every(w => (title + ' ' + desc + ' ' + genres.join(' ')).toLowerCase().includes(w))) return null;
+        if (!looseMatch(title + ' ' + desc + ' ' + genres.join(' '), q)) return null;
         return { name: title.trim() || desc.trim(), tags: genres.slice(0, 4), codec, pop: listeners, src: { src: 'ice', url } };
       }).filter(Boolean);
     },
@@ -956,22 +994,22 @@ const SOURCES = [
   {
     id: 'soma', name: 'SomaFM', web: true, about: 'SomaFM’s own channels',
     async search(q) {
-      if (!somaList) somaList = (await getJSON('https://api.somafm.com/channels.json')).channels || [];
-      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-      return somaList.filter(c => {
-        const hay = (c.title + ' ' + c.genre + ' ' + c.description).toLowerCase();
-        return words.every(w => hay.includes(w));
-      }).map(c => ({
-        name: 'SomaFM ' + c.title, img: c.largeimage || c.image, country: 'US', tags: (c.genre || '').split('|').slice(0, 3),
-        codec: 'MP3', bitrate: 128, pop: +c.listeners || 0, src: { src: 'soma', url: 'https://ice2.somafm.com/' + c.id + '-128-mp3' },
-      }));
+      if (!somaList) { somaList = (await getJSON('https://api.somafm.com/channels.json')).channels || []; somaLearn(somaList); }
+      return somaList.filter(c => looseMatch('SomaFM ' + c.title + ' ' + c.genre + ' ' + c.description, q)).map(c => {
+        // Each channel's best MP3 is its "highest" playlist: groovesalad256.pls = 256k, spacestation320.pls = 320k, no number = 128k.
+        const best = (c.playlists || []).find(p => p.format === 'mp3' && p.quality === 'highest');
+        const kbps = best && +((best.url.match(/(\d{3})\.pls$/) || [])[1]) || 128;
+        return {
+          name: 'SomaFM ' + c.title, img: c.largeimage || c.image, country: 'US', tags: (c.genre || '').split('|').slice(0, 3),
+          codec: 'MP3', bitrate: kbps, pop: +c.listeners || 0, src: { src: 'soma', url: 'https://ice2.somafm.com/' + c.id + '-' + kbps + '-mp3' },
+        };
+      });
     },
   },
   {
     id: 'rw', name: 'RW picks', web: true, about: 'Better streams the directories miss, added to RadioWizard itself',
     async search(q) {
-      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-      return RW_PICKS.filter(x => { const hay = (x.name + ' ' + x.tags.join(' ') + ' ' + (x.also || '')).toLowerCase(); return words.every(w => hay.includes(w)); })
+      return RW_PICKS.filter(x => looseMatch(x.name + ' ' + x.tags.join(' ') + ' ' + (x.also || ''), q))
         .map(x => ({ name: x.name, img: x.img || '', country: x.country || '', tags: x.tags, codec: x.codec, bitrate: x.bitrate, pop: 0, src: { src: 'rw', url: x.url } }));
     },
   },
@@ -997,6 +1035,7 @@ const RW_PICKS = [
   { name: 'Radio Caprice WITCH HOUSE (320k)', url: 'http://79.120.77.11:8004/witchhouse', tags: ['witch house'], also: 'witchhouse caprice', country: 'RU', codec: 'AAC+', bitrate: 320 },
 ];
 const SRC = Object.fromEntries(SOURCES.map(s => [s.id, s]));
+SRC.link = { id: 'link', name: 'Your link' };   // a pasted stream link (not a directory)
 const usable = s => NATIVE || s.web;
 let srcOn = readJSON('rw_srcs', null) || SOURCES.map(s => s.id);
 if (safeGet('rw_srcs_rw') !== 't') { if (!srcOn.includes('rw')) srcOn.push('rw'); safeSet('rw_srcs_rw', 't'); }   // RW picks starts on, even where sources were picked before
@@ -1125,9 +1164,28 @@ function pumpChecks() {
 
 // ── Searching ───────────────────────────────────
 let searchTok = 0, lastQuery = '', srcState = {}, showDead = false, shown = 40;
+// A pasted stream link (or .pls/.m3u) becomes a station of its own: play it, cast it, ♡ it or put it in a playlist.
+// It only lives on this device and in your own backups, never in RW's code.
+const streamLink = q => /^https?:\/\/[^\s/]+\.[^\s]+$/i.test(q) ? q : '';
+function linkName(u) {
+  try {
+    const x = new URL(u), part = decodeURIComponent(x.pathname.split('/').filter(p => p && !/^(listen|stream|live|radio|;|\d+)$/i.test(p)).slice(-2).join(' ').replace(/\.(mp3|aac|ogg|opus|m3u8?|pls)$/i, '')).replace(/[_-]+/g, ' ').trim();
+    return x.hostname.replace(/^(www|stream|streams|listen|ice\d*|icecast|radio)\./, '') + (part ? ' · ' + part : '');
+  } catch (e) { return u; }
+}
 function runSearch(q) {
   q = q.trim();
   if (!q) return;
+  const link = streamLink(q);
+  if (link) {
+    lastQuery = q; showDead = false; shown = 40; ++searchTok;
+    results = []; byUrl = new Map(); byName = new Map(); checkQueue = []; srcState = {};
+    const st = addStation({ name: linkName(link), tags: ['Your link'], codec: '', pop: 0, src: { src: 'link', url: link } });
+    diag('your link: ' + link);
+    if (st) queueCheck([st]);
+    tab = 'search'; setTabs(); render();
+    return;
+  }
   pickUsed(q);
   lastQuery = q; showDead = false; shown = 40;
   const tok = ++searchTok;
@@ -1776,7 +1834,7 @@ let hereState = 'idle';   // idle | starting | playing
 // at the same time, and wait in line behind them. Before, every lookup was finished one after another before anything
 // was sent. links.more = the lookups still on their way (null when done).
 function streamsNow(st) {
-  const out = [], add = (u, type) => { if (u && !out.some(o => o.url === u)) out.push({ url: u, type }); };
+  const out = [], add = (u, type) => { const up = somaUp(u); if (up) add(up, type); if (u && !out.some(o => o.url === u)) out.push({ url: u, type }); };   // old 128k SomaFM link: best one first, 128k stays as the backup
   if (st.play && st.play.url) add(st.play.url, st.play.type);
   const slow = [];
   for (const src of st.srcs) {
@@ -2477,7 +2535,7 @@ function bcListHtml() {
   const playing = bcTrack();
   const songs = bcHits.length ? '<li class="songHits" data-sec="songs"' + secO('bc', 'songs') + '><h4>Songs · ' + bcHits.length + (bcHits.length >= 200 ? '+' : '') + '</h4><ul class="list">' + bcHits.slice(0, 60).map((t, i) => '<li class="trk' + (playing && playing.au === t.au && playing.n === t.n ? ' now' : '') + '" data-hit="' + i + '"><img class="art" style="width:36px;height:36px" loading="lazy" alt="" src="' + esc(t.art || 'icon-192.png') + '"><span class="t">' + esc(t.title) + '<br><small style="color:var(--muted)">' + esc(t.artist + ' · ' + t.album) + '</small></span><span class="d">' + bcTime(t.dur) + '</span><button class="add" data-adds="' + i + '" title="Add to a playlist">＋</button></li>').join('') + '</ul><h4>Albums</h4></li>' : '';
   const all = sortLists(bcItems, bcSort, 'Bandcamp', x => x.url);
-  bcShown = f ? all.filter(x => (x.title + ' ' + x.artist).toLowerCase().includes(f)) : all;
+  bcShown = f ? byMatch(all, x => x.title + ' ' + x.artist, f) : all;
   const cut = bcShown.slice(0, bcMore);
   if (!f) secPick.bc = null;   // a new search starts with every part closed
   const bar = f ? secBar('bc', f, { songs: bcHits.length >= 200 ? '200+' : bcHits.length, albums: bcShown.length }) : '', oA = secO('bc', 'albums');
@@ -3078,10 +3136,10 @@ function scView() {
 }
 function scListHtml() {
   const f = scFilter.toLowerCase().trim(), playing = bcTrack();
-  scHits = f.length > 1 ? scSongs().filter(t => !t.off && (t.title + ' ' + t.artist).toLowerCase().includes(f)).filter((t, i, a) => a.findIndex(y => y.sc === t.sc) === i).slice(0, 200) : [];
+  scHits = f.length > 1 ? scSongs().map(t => [t, t.off ? 0 : looseMatch(t.title + ' ' + t.artist, f)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).map(x => x[0]).filter(function (t) { return !this.has(t.sc) && this.add(t.sc); }, new Set()).slice(0, 200) : [];
   const songs = scHits.length ? '<li class="songHits" data-sec="songs"' + secO('sc', 'songs') + '><h4>Songs · ' + scHits.length + (scHits.length >= 200 ? '+' : '') + '</h4><ul class="list">' + scHits.slice(0, 60).map((t, i) => '<li class="trk' + (playing && playing.sc === t.sc ? ' now' : '') + '" data-schit="' + i + '"><img class="art" style="width:36px;height:36px" loading="lazy" alt="" src="' + esc(t.art || 'icon-192.png') + '"><span class="t">' + esc(t.title) + '<br><small style="color:var(--muted)">' + esc(t.artist) + '</small></span><span class="d">' + bcTime(t.dur) + '</span><button class="add" data-scadds="' + i + '" title="Add to a playlist">＋</button></li>').join('') + '</ul><h4>Lists</h4></li>' : '';
   const all = scSorted();
-  scShown = f ? all.filter(x => (x.title + ' ' + x.artist).toLowerCase().includes(f)) : all;
+  scShown = f ? byMatch(all, x => x.title + ' ' + x.artist, f) : all;
   const busy = f && scIdxBusy ? '<li class="hint scIdxMsg" style="list-style:none">' + esc(scIdxBusy) + '</li>' : '';
   const web = f.length > 2 && scWeb.q.toLowerCase() === f ? (scWeb.busy ? '<li class="hint" style="list-style:none">Searching SoundCloud…</li>' : scWeb.list.length
     ? '<li class="songHits" data-sec="web"' + secO('sc', 'web') + '><h4>On SoundCloud · ' + scWeb.list.length + '</h4><ul class="list">' + scWeb.list.map((t, i) => '<li class="trk' + (playing && playing.sc === t.sc ? ' now' : '') + '" data-scweb="' + i + '"><img class="art" style="width:36px;height:36px" loading="lazy" alt="" src="' + esc(t.art || 'icon-192.png') + '"><span class="t">' + esc(t.title) + '<br><small style="color:var(--muted)">' + esc(t.artist) + '</small></span><span class="d">' + (t.preview ? 'preview · ' : '') + bcTime(t.dur) + '</span><button class="add" data-scaddw="' + i + '" title="Add to a playlist">＋</button></li>').join('') + '</ul></li>' : '') : '';
@@ -3632,10 +3690,45 @@ async function songFromIcy(url) {
   const r = await native('icy', { url, timeout: 9000 });
   return r && r.ok && r.title ? { title: r.title } : null;
 }
+// AzuraCast stations (Halloween Radio and many small ones) publish what's playing with its start and length.
+// Their links look like /listen/<station>/… or /radio/8000/…; servers that turn out not to be AzuraCast are skipped after that.
+const azuraNo = new Set();
+async function songFromAzura(url) {
+  const u = new URL(url);
+  if (azuraNo.has(u.origin)) return null;
+  if (location.protocol === 'https:' && u.protocol === 'http:' && !NATIVE) return null;
+  const code = (u.pathname.match(/^\/(?:listen|public)\/([^\/]+)/) || [])[1];
+  if (!code && !/^\/radio\/\d+\//.test(u.pathname)) return null;
+  let d;
+  try {
+    if (code) d = await getJSON(u.origin + '/api/nowplaying/' + encodeURIComponent(code), { timeout: 6000 });
+    else {
+      const all = await getJSON(u.origin + '/api/nowplaying', { timeout: 6000 });
+      const path = x => { try { return new URL(x).pathname; } catch (e) { return ''; } };
+      d = Array.isArray(all) && all.find(s => s.station && [s.station.listen_url, ...(s.station.mounts || []).map(m => m.url)].some(x => path(x) === u.pathname));
+    }
+  } catch (e) { azuraNo.add(u.origin); throw e; }
+  const np = d && d.now_playing, sg = np && np.song;
+  if (!sg || !(sg.title || sg.text)) return null;
+  const starts = np.played_at ? np.played_at * 1000 : 0;
+  return { title: sg.title ? (sg.artist ? sg.artist + ' – ' : '') + sg.title : sg.text, starts, ends: starts && np.duration > 0 ? starts + np.duration * 1000 : 0, art: sg.art || '' };
+}
+// Live365 stations (streaming.live365.com/a12345): their song list has each song's start and end.
+async function songFromLive365(url) {
+  const id = (url.match(/live365\.com\/(a\d+)/) || [])[1];
+  if (!id) return null;
+  const d = await getJSON('https://api.live365.com/station/' + id, { timeout: 6000 });
+  const now = Date.now(), t = s => Date.parse(String(s || '').replace(' ', 'T')) || 0;
+  const list = d['last-played'] || [];
+  const x = list.find(s => t(s.start) <= now && t(s.end) > now) || list[0];
+  if (!x || !x.title) return null;
+  const ends = t(x.end);
+  return { title: (x.artist ? x.artist + ' – ' : '') + x.title, starts: t(x.start), ends: ends > now ? ends : 0, art: x.art && !/blankart/.test(x.art) ? x.art : '' };
+}
 async function lookUpSong(st, url) {
   const tries = [];
   st.srcs.forEach(s => { if (s.src === 'laut' && s.url) tries.push(() => songFromLaut(s)); if (s.src === 'soma' && s.url) tries.push(() => songFromSoma(s)); });
-  if (url) { tries.push(() => songFromIcy(url)); tries.push(() => songFromIcecast(url)); }
+  if (url) { tries.push(() => songFromAzura(url)); tries.push(() => songFromLive365(url)); tries.push(() => songFromIcy(url)); tries.push(() => songFromIcecast(url)); }
   for (const t of tries) {
     try { const r = await t(); if (r && cleanTitle(r.title)) return r; } catch (e) {}
   }
@@ -3657,9 +3750,9 @@ function songWatch(st, url) {
     if (tok !== songWatchTok) return;
     const r = await lookUpSong(st, url);
     if (tok !== songWatchTok) return;
-    if (r) { misses = 0; setSong(cleanTitle(r.title), st.name, r.starts || 0, r.ends || 0); }
+    if (r) { misses = 0; const tt = cleanTitle(r.title); setSong(tt, st.name, r.starts || 0, r.ends || 0, tt !== song ? r.art || '' : ''); }
     else if (++misses === 3) diag('no song titles from ' + st.name);
-    // laut.fm says when the song ends: check right after; otherwise every 20 seconds (less if it never answers).
+    // laut.fm, AzuraCast and Live365 say when the song ends: check right after; otherwise every 20 seconds (less if it never answers).
     const wait = songEnds > Date.now() ? Math.min(songEnds - Date.now() + 1500, 60000) : misses >= 3 ? 60000 : 20000;
     songTimer = setTimeout(check, wait);
   };
@@ -4439,14 +4532,14 @@ async function bcIndex() {
 }
 function bcSongMatches(f) {
   if (!bcIdx || !f) return [];
-  const w = f.toLowerCase().split(/\s+/).filter(Boolean);
-  const out = [];
+  const out = [], near = [];
   for (const x of bcIdx.tr) {
     const a = bcIdx.alb[x[0]];
-    const hay = (x[2] + ' ' + a.a + ' ' + a.t).toLowerCase();
-    if (w.every(k => hay.includes(k))) { out.push({ k: 'bc', title: x[2], artist: a.a, album: a.t, art: a.art, dur: x[3], n: x[1], au: a.u }); if (out.length >= 200) break; }
+    const m = looseMatch(x[2] + ' ' + a.a + ' ' + a.t, f);
+    if (m === 1 && near.length < 200) near.push({ k: 'bc', title: x[2], artist: a.a, album: a.t, art: a.art, dur: x[3], n: x[1], au: a.u });
+    if (m === 2) { out.push({ k: 'bc', title: x[2], artist: a.a, album: a.t, art: a.art, dur: x[3], n: x[1], au: a.u }); if (out.length >= 200) break; }
   }
-  return out;
+  return out.concat(near).slice(0, 200);
 }
 
 
@@ -4850,35 +4943,65 @@ function unGarble(x) {
     }
     return out;
   }
-  const write = k => { if (helperOk) cloudWrite(k); if (folderOk) androidFolders ? writeAndroid(k) : writeWeb(k); };
+  // After taking in other devices' changes only the folder file is rewritten: the helper already has their files, so
+  // re-sending this device's copy would be nothing new (that made "Send now" show up on every open).
+  const write = k => { if (folderOk) androidFolders ? writeAndroid(k) : writeWeb(k); };
   // The helper keeps the same files too (every device's), so devices sync through it without a shared folder.
   let cloudV = +safeGet('rw_cloud_v') || 0, cloudFiles = null;
   // Changes wait and go to the helper together, every few minutes (Backups → Helper → Send changes), so a busy
   // evening is a handful of saves (the free plan allows 1,000 a day). Anything waiting goes when RW goes to the background.
-  const cloudDue = new Set();
-  let cloudTimer = null;
+  // Only real changes made on this device wait here; kept across restarts, so one that didn't go is sent next time.
+  const cloudDue = new Set(readJSON('rw_cloud_due', []).filter(k => KINDS.includes(k)));
+  const dueSave = () => safeSet('rw_cloud_due', JSON.stringify([...cloudDue]));
+  let cloudTimer = null, cloudErr = '', flushing = null;
   const cloudEvery = () => Math.max(300, +safeGet('rw_helper_every') || 300) * 1000;   // "right away" (30 s) was dropped: Send now instead
-  async function cloudFlush() {
+  // One send at a time: a second call (Send now while the timer's send is still going) waits for the first, then sends what's left.
+  function cloudFlush() {
+    if (flushing) return flushing.then(() => cloudDue.size ? cloudFlush() : undefined);
+    flushing = cloudSend().finally(() => { flushing = null; });
+    return flushing;
+  }
+  async function cloudSend() {
     clearTimeout(cloudTimer); cloudTimer = null;
-    const kinds = [...cloudDue]; cloudDue.clear();
+    const kinds = [...cloudDue];
+    const errs = [];
     for (const k of kinds) {
-      const u = helperUrl('/file/' + fileName(k)); if (!u) return;
+      const u = helperUrl('/file/' + fileName(k)); if (!u) break;
       // keepalive lets a send finish while RW closes, but browsers refuse it over 64 KB (favorites, playlists and
-      // saved songs are bigger), so big files go as normal sends. A big one cut off by closing is re-sent at the next start.
+      // saved songs are bigger), so big files go as normal sends. One cut off by closing is still waiting and goes next start.
       const body = K[k].text();
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 45000);
       try {
-        const r = await fetch(u, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, keepalive: new Blob([body]).size < 60000 });
-        if (!r.ok) { diag('helper backup ' + fileName(k) + ': ' + r.status); cloudDue.add(k); continue; }
+        const r = await fetch(u, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, keepalive: new Blob([body]).size < 60000, signal: ctl.signal });
+        if (!r.ok) {
+          const why = (await r.text().catch(() => '')).slice(0, 80);
+          errs.push(K[k].what + ': helper answered ' + r.status + (why ? ' (' + why + ')' : ''));
+          diag('helper backup ' + fileName(k) + ': ' + r.status + ' ' + why + ' · ' + Math.round(body.length / 1024) + ' KB');
+          continue;
+        }
+        cloudDue.delete(k); dueSave();
         if (cloudFiles) cloudFiles[fileName(k)] = body;
       }
-      catch (e) { diag('helper backup failed: ' + e.message); cloudDue.add(k); }
+      catch (e) {
+        const why = e.name === 'AbortError' ? 'no answer in 45 s' : navigator.onLine === false ? 'no internet' : e.message;
+        errs.push(K[k].what + ': ' + why);
+        diag('helper backup ' + fileName(k) + ' failed: ' + why + ' · ' + Math.round(body.length / 1024) + ' KB');
+      }
+      finally { clearTimeout(t); }
     }
+    cloudErr = errs.join(' · ');
+    // Whatever didn't go is tried again on the usual schedule by itself (no extra timers).
+    if (cloudDue.size && !cloudTimer) cloudTimer = setTimeout(cloudFlush, cloudEvery());
     nowBtn();
     try { if ($('bkDlg').open) drawBk(); } catch (e) {}
   }
-  const nowBtn = () => { const b = $('helperNow'); if (b) { b.hidden = !(helperOk && cloudDue.size); b.disabled = false; b.textContent = '⬆️ Send now'; } };
+  const nowBtn = () => {
+    const b = $('helperNow'), m = $('helperErr');
+    if (b) { b.hidden = !(helperOk && cloudDue.size); b.disabled = false; b.textContent = cloudErr && cloudDue.size ? '⬆️ Try again' : '⬆️ Send now'; }
+    if (m) { m.hidden = !(cloudErr && cloudDue.size); m.textContent = cloudErr ? 'Didn’t go: ' + cloudErr + '. It tries again by itself.' : ''; }
+  };
   function cloudWrite(k) {
-    cloudDue.add(k);
+    cloudDue.add(k); dueSave();
     if (!cloudTimer) cloudTimer = setTimeout(cloudFlush, cloudEvery());
     nowBtn();
   }
@@ -4906,8 +5029,8 @@ function unGarble(x) {
         const mine = files[fileName(k)];
         const c = texts.some(Boolean) ? link(k, texts) : 0;
         n += c;
-        // this device's file is missing or behind there (the "Updated …" line always differs, so it doesn't count)
-        if (on[k] && (c || sameish(mine) !== sameish(K[k].text()))) write(k);
+        if (c) write(k);   // the folder file takes in the other devices' changes
+        if (on[k] && !mine && K[k].count()) cloudWrite(k);   // the helper has nothing from this device yet
       }
       if (n) diag('helper sync: ' + n + ' changed');
     } catch (e) { diag('helper sync failed: ' + e.message); }
@@ -5096,7 +5219,7 @@ function unGarble(x) {
   $('helperNow').addEventListener('click', async () => {
     const b = $('helperNow'); b.disabled = true; b.textContent = 'Sending…';
     await cloudFlush();
-    if (!cloudDue.size) { b.hidden = false; b.textContent = 'Sent ✓'; setTimeout(nowBtn, 2500); } else { b.disabled = false; b.textContent = '⬆️ Try again'; }
+    if (!cloudDue.size) { b.hidden = false; b.textContent = 'Sent ✓'; setTimeout(nowBtn, 2500); } else nowBtn();
   });
   $('helperEvery').addEventListener('change', () => { safeSet('rw_helper_every', $('helperEvery').value); if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = setTimeout(cloudFlush, cloudEvery()); } });
   $('bkBtn').addEventListener('click', () => $('backupsLink').click());   // 💾 at the top opens the same Backups box as the footer link
