@@ -639,7 +639,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.47.0';
+const VERSION = '1.47.1';
 // The player's height, so ‹ Back rows can stay right under it.
 (() => {
   const top = document.querySelector('header.top');
@@ -791,7 +791,7 @@ async function getJSON(url, o) {
 }
 // Forgiving search for the lists RW searches itself: any word order, accents and punctuation ignored,
 // "deepspace" finds "Deep Space", and one wrong, missing or extra letter is fine in words of 4+ letters.
-const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 function oneOff(a, b) {   // at most one letter changed, added or left out
   if (Math.abs(a.length - b.length) > 1) return false;
   let i = 0, j = 0, d = 0;
