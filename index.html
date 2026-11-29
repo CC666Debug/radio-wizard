@@ -639,7 +639,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.47.1';
+const VERSION = '1.48.0';
 // The player's height, so ‹ Back rows can stay right under it.
 (() => {
   const top = document.querySelector('header.top');
@@ -4947,7 +4947,22 @@ function unGarble(x) {
   // re-sending this device's copy would be nothing new (that made "Send now" show up on every open).
   const write = k => { if (folderOk) androidFolders ? writeAndroid(k) : writeWeb(k); };
   // The helper keeps the same files too (every device's), so devices sync through it without a shared folder.
-  let cloudV = +safeGet('rw_cloud_v') || 0, cloudFiles = null;
+  // 1.48: files go to the helper shrunk (gzip, then base64: playlists 590 KB → about 60 KB) and the helper stores big
+  // ones in pieces, so there's no size limit. Only files that changed since last time are fetched (/list says when each changed).
+  let cloudV = +safeGet('rw_cloud_v') || 0, cloudList = null;
+  const cloudAts = readJSON('rw_cloud_ats', {});   // file name → the helper's time of the copy already taken in here
+  const atsSave = () => safeSet('rw_cloud_ats', JSON.stringify(cloudAts));
+  async function shrink(text) {
+    const b = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < b.length; i += 32768) bin += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+    return btoa(bin);
+  }
+  async function unshrink(b64) {
+    const bin = atob(b64), b = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+    return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  }
   // Changes wait and go to the helper together, every few minutes (Backups → Helper → Send changes), so a busy
   // evening is a handful of saves (the free plan allows 1,000 a day). Anything waiting goes when RW goes to the background.
   // Only real changes made on this device wait here; kept across restarts, so one that didn't go is sent next time.
@@ -4966,13 +4981,14 @@ function unGarble(x) {
     const kinds = [...cloudDue];
     const errs = [];
     for (const k of kinds) {
-      const u = helperUrl('/file/' + fileName(k)); if (!u) break;
-      // keepalive lets a send finish while RW closes, but browsers refuse it over 64 KB (favorites, playlists and
-      // saved songs are bigger), so big files go as normal sends. One cut off by closing is still waiting and goes next start.
-      const body = K[k].text();
+      const u = helperUrl('/file/' + fileName(k), '&z=1'); if (!u) break;
+      // keepalive lets a send finish while RW closes, but browsers refuse it over 64 KB, so a big one goes as a
+      // normal send. One cut off by closing is still waiting and goes next start.
+      let body = '';
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 45000);
       try {
-        const r = await fetch(u, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, keepalive: new Blob([body]).size < 60000, signal: ctl.signal });
+        body = await shrink(K[k].text());
+        const r = await fetch(u, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, keepalive: body.length < 60000, signal: ctl.signal });
         if (!r.ok) {
           const why = (await r.text().catch(() => '')).slice(0, 80);
           errs.push(K[k].what + ': helper answered ' + r.status + (why ? ' (' + why + ')' : ''));
@@ -4980,7 +4996,9 @@ function unGarble(x) {
           continue;
         }
         cloudDue.delete(k); dueSave();
-        if (cloudFiles) cloudFiles[fileName(k)] = body;
+        const at = +((await r.text().catch(() => '')).split(' ')[1]) || Date.now();
+        cloudAts[fileName(k)] = at; atsSave();   // our own copy: nothing to fetch back
+        if (cloudList) cloudList[fileName(k)] = { at, z: 1 };
       }
       catch (e) {
         const why = e.name === 'AbortError' ? 'no answer in 45 s' : navigator.onLine === false ? 'no internet' : e.message;
@@ -5007,17 +5025,29 @@ function unGarble(x) {
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden && cloudDue.size && helperOk) cloudFlush(); });
   window.addEventListener('pagehide', () => { if (cloudDue.size && helperOk) cloudFlush(); });
-  // Fresh files from the helper, or null when nothing changed since last time.
+  // The files that changed on the helper since we last looked ({ name: text }), or null when none did.
+  // all = fetch every file again (a newly pasted helper link).
   async function cloudRead(all) {
-    const u = helperUrl('/files', '&app=radiowizard' + (all ? '' : '&v=' + cloudV)); if (!u) return null;
+    const u = helperUrl('/list', '&app=radiowizard'); if (!u) return null;
     const r = await fetch(u, { cache: 'no-store' });
     if (!r.ok) throw new Error('helper ' + r.status);
     const d = await r.json();
-    if (!d.files) return null;
-    cloudV = d.v; safeSet('rw_cloud_v', String(cloudV)); cloudFiles = d.files;
-    return d.files;
+    cloudList = d.files || {};
+    if (!all && d.v === cloudV) return null;
+    const got = {}, ats = {};   // times are kept only once every file came in (a failed fetch is tried again next time)
+    for (const [name, x] of Object.entries(cloudList)) {
+      if (!all && cloudAts[name] >= x.at) continue;
+      const f = await fetch(helperUrl('/file/' + name), { cache: 'no-store' });
+      if (!f.ok) throw new Error('helper ' + f.status + ' for ' + name);
+      const text = await f.text();
+      got[name] = f.headers.get('X-Z') === '1' ? await unshrink(text) : text;
+      ats[name] = x.at;
+    }
+    Object.assign(cloudAts, ats);
+    cloudV = d.v; safeSet('rw_cloud_v', String(cloudV)); atsSave();
+    if (Object.keys(got).length) diag('helper: fetched ' + Object.keys(got).join(', '));
+    return got;
   }
-  const sameish = t => String(t || '').replace(/^Updated .*$/m, '').trim();
   async function cloudSync(all) {
     if (!helperOk) return 0;
     let n = 0;
@@ -5026,7 +5056,7 @@ function unGarble(x) {
       if (!files) return 0;
       for (const k of KINDS) {
         const texts = allNames(k).map(x => files[x] || '');
-        const mine = files[fileName(k)];
+        const mine = cloudList[fileName(k)];
         const c = texts.some(Boolean) ? link(k, texts) : 0;
         n += c;
         if (c) write(k);   // the folder file takes in the other devices' changes
@@ -5175,16 +5205,16 @@ function unGarble(x) {
     setTimeout(syncAll, 1500);
   });
   setInterval(syncAll, 60000);
-  // When each device's copy last reached the helper (from the 'Updated …' line in its file there).
+  // When each device's copy last reached the helper (the helper's list says when each file last changed).
   const DEV_NAMES = { pc: 'PC', mac: 'Mac', tablet: 'Tablet', phone: 'Phone' };
   const helperTimes = k => {
-    if (!cloudFiles) return 'checking…';
-    const seen = DEVICES.filter(d => KINDS.some(j => cloudFiles[fileName(j, d)]));
+    if (!cloudList) return 'checking…';
+    const seen = DEVICES.filter(d => KINDS.some(j => cloudList[fileName(j, d)]));
     if (!seen.includes(device())) seen.push(device());
     return seen.map(d => {
-      const m = String(cloudFiles[fileName(k, d)] || '').match(/^Updated (.+?) · /m);
+      const at = (cloudList[fileName(k, d)] || {}).at;
       let t = 'not yet';
-      if (m) { const x = new Date(m[1]); t = isNaN(x) ? m[1] : day(x) === day(Date.now()) ? x.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : x.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + x.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+      if (at) { const x = new Date(at); t = day(x) === day(Date.now()) ? x.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : x.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + x.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
       if (d === device() && cloudDue.has(k)) t += ' (change waiting)';
       return (d === device() ? '<b>' + DEV_NAMES[d] + '</b>' : DEV_NAMES[d]) + ' ' + t;
     }).join(' · ');
@@ -5224,7 +5254,7 @@ function unGarble(x) {
   $('helperEvery').addEventListener('change', () => { safeSet('rw_helper_every', $('helperEvery').value); if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = setTimeout(cloudFlush, cloudEvery()); } });
   $('bkBtn').addEventListener('click', () => $('backupsLink').click());   // 💾 at the top opens the same Backups box as the footer link
   $('backupsLink').addEventListener('click', e => { e.preventDefault(); $('helperEvery').value = String(cloudEvery() / 1000); nowBtn(); drawBk(); $('helperLink').value = safeGet('rw_helper') || ''; helperSay(helperOk ? 'ok' : safeGet('rw_helper') ? 'bad' : 'none'); $('bkDlg').showModal();
-    if (helperOk && !cloudFiles) cloudSync(true).then(() => { if ($('bkDlg').open) drawBk(); }); });
+    if (helperOk && !cloudList) cloudSync(false).then(() => { if ($('bkDlg').open) drawBk(); }); });
   // At start: check the helper, then sync through it.
   helperCheck().then(r => { if (r === 'ok') setTimeout(() => cloudSync(false), 2500); else if (r !== 'none') diag('helper: ' + r); });
   $('bkBody').addEventListener('click', e => { const b = e.target.closest('[data-bk]'); if (b) { backUp([b.dataset.bk], false).then(drawBk); } });
