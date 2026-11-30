@@ -28,11 +28,24 @@
   :root[data-palette="green"] { --bg: #0b1410; --surface: #13211a; --surface-2: #1b2e24; --line: #2c4639; --text: #e9f3ec; --muted: #9db3a5; --accent: #3fbf7f; --accent-2: #c9e86b; --top-bg: rgba(11, 20, 16, .92); --bar-bg: rgba(16, 28, 22, .96); }
   :root[data-palette="gold"] { --bg: #14110a; --surface: #211c10; --surface-2: #2d2616; --line: #4a3f22; --text: #f5efdf; --muted: #b8ab8a; --accent: #d9a520; --accent-2: #ffe08a; --top-bg: rgba(20, 17, 10, .92); --bar-bg: rgba(28, 24, 14, .96); }
   :root[data-palette="plain"] { --bg: #121214; --surface: #1c1c20; --surface-2: #26262b; --line: #3a3a40; --text: #ececef; --muted: #a0a0a8; --accent: #9a9ca6; --accent-2: #c8c8d0; --top-bg: rgba(18, 18, 20, .92); --bar-bg: rgba(26, 26, 30, .96); }
+  /* Custom main color: the whole theme is made from one color (--main, set from the Theme box). */
+  :root[data-palette="custom"] {
+    --bg: color-mix(in oklch, var(--main) 14%, #08080b); --surface: color-mix(in oklch, var(--main) 18%, #111115); --surface-2: color-mix(in oklch, var(--main) 24%, #18181d);
+    --line: color-mix(in oklch, var(--main) 38%, #2b2b31); --text: color-mix(in oklch, var(--main) 8%, #f3f3f6); --muted: color-mix(in oklch, var(--main) 30%, #a2a2aa);
+    --accent: oklch(from var(--main) max(l, .62) max(c, .08) h); --accent-2: oklch(from var(--main) max(l, .78) max(c, .08) calc(h + 50));
+    --top-bg: color-mix(in srgb, var(--bg) 92%, transparent); --bar-bg: color-mix(in srgb, var(--surface) 96%, transparent);
+  }
   :root[data-mode="light"] { color-scheme: light; --bg: #f6f3fd; --surface: #ffffff; --surface-2: #ece6fb; --line: #d9d0f2; --text: #1d1530; --muted: #6c6287; --accent: #6b3fd9; --accent-2: #0b8fb3; --good: #1f8f52; --bad: #c22a4b; --top-bg: rgba(246, 243, 253, .92); --bar-bg: rgba(255, 255, 255, .96); --star: transparent; }
   :root[data-mode="light"][data-palette="red"] { --bg: #fcf5f6; --surface-2: #f6e4e7; --line: #ecd0d5; --text: #2a1418; --muted: #7d5f65; --accent: #b8283f; --accent-2: #c2600c; --top-bg: rgba(252, 245, 246, .92); }
   :root[data-mode="light"][data-palette="blue"] { --bg: #f4f7fd; --surface-2: #e2eaf8; --line: #ccd8ee; --text: #121c30; --muted: #5d6a85; --accent: #2a62d0; --accent-2: #0b8fb3; --top-bg: rgba(244, 247, 253, .92); }
   :root[data-mode="light"][data-palette="green"] { --bg: #f4f9f6; --surface-2: #e1efe7; --line: #cbe0d3; --text: #13231a; --muted: #5d7366; --accent: #1f8a55; --accent-2: #6b8a0b; --top-bg: rgba(244, 249, 246, .92); }
   :root[data-mode="light"][data-palette="gold"] { --bg: #fbf8f0; --surface-2: #f3ebd6; --line: #e6dabb; --text: #2a220f; --muted: #7a6d4d; --accent: #9a6f05; --accent-2: #b5520b; --top-bg: rgba(251, 248, 240, .92); }
+  :root[data-mode="light"][data-palette="custom"] {
+    --bg: color-mix(in oklch, var(--main) 6%, #fbfbfc); --surface: #ffffff; --surface-2: color-mix(in oklch, var(--main) 13%, #f3f3f5);
+    --line: color-mix(in oklch, var(--main) 24%, #dcdce1); --text: color-mix(in oklch, var(--main) 18%, #141418); --muted: color-mix(in oklch, var(--main) 32%, #686871);
+    --accent: oklch(from var(--main) min(l, .5) max(c, .08) h); --accent-2: oklch(from var(--main) min(l, .45) max(c, .08) calc(h + 50));
+    --top-bg: color-mix(in srgb, var(--bg) 92%, transparent);
+  }
   :root[data-mode="light"][data-palette="plain"] { --bg: #f5f5f6; --surface-2: #e9e9ec; --line: #d6d6db; --text: #1b1b1f; --muted: #6a6a73; --accent: #55575f; --accent-2: #3d6a9e; --top-bg: rgba(245, 245, 246, .92); }
   :root { --glow: color-mix(in srgb, var(--accent) 35%, transparent); --accent-ink: color-mix(in srgb, var(--accent) 12%, #0b0614); }
   :root[data-mode="light"] { --accent-ink: #ffffff; }
@@ -69,7 +82,8 @@
   .logo { width: 38px; height: 38px; border-radius: 10px; flex: none; }
   h1 {
     margin: 0; flex: 1 1 auto; min-width: 0; white-space: nowrap; font: 700 clamp(.8rem, 4.6vw, 1.35rem)/1 "Cinzel Decorative", Georgia, serif; letter-spacing: .5px;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, var(--text)), var(--accent) 55%, var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent;
+    /* Blended in OKLCH: any two colors pass through clean, bright in-between shades (sRGB went muddy grey between far-apart colors). */
+    background: linear-gradient(90deg in oklch, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent;
   }
   .castBtn {
     display: flex; align-items: center; gap: 6px; max-width: 46%; flex: 0 1 auto;
@@ -639,7 +653,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.48.0';
+const VERSION = '1.49.0';
 // The player's height, so ‹ Back rows can stay right under it.
 (() => {
   const top = document.querySelector('header.top');
@@ -685,23 +699,35 @@ const tStore = k => { try { return localStorage.getItem('rw_' + k) || ''; } catc
 const tSave = (k, v) => { try { localStorage.setItem('rw_' + k, v); } catch (e) {} setTouch('rw_' + k); };
 const sysLight = matchMedia('(prefers-color-scheme: light)');
 let applyTheme = function () {
-  const d = document.documentElement, pal = tStore('palette'), mode = tStore('mode'), acc = tStore('accent');
-  if (pal) d.dataset.palette = pal; else delete d.dataset.palette;
+  const d = document.documentElement, pal = tStore('palette'), mode = tStore('mode'), acc = tStore('accent'), main = tStore('main');
+  if (pal && !(pal === 'custom' && !main)) d.dataset.palette = pal; else delete d.dataset.palette;
+  if (main) d.style.setProperty('--main', main); else d.style.removeProperty('--main');
   const light = mode === 'light' || (!mode && sysLight.matches);
   if (light) d.dataset.mode = 'light'; else delete d.dataset.mode;
   if (acc) d.style.setProperty('--accent', acc); else d.style.removeProperty('--accent');
   const meta = document.querySelector('meta[name=theme-color]');
-  if (meta) meta.content = getComputedStyle(d).getPropertyValue('--bg').trim() || '#0e0b1a';
+  if (meta) {   // --bg can be a color-mix(): paint it once and read the pixel, so the phone's status bar gets a plain #rrggbb
+    const p = document.createElement('i'); p.style.color = 'var(--bg)'; d.appendChild(p); const c = getComputedStyle(p).color; p.remove();
+    try { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); const [r, g, b] = x.getImageData(0, 0, 1, 1).data; meta.content = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join(''); }
+    catch (e) { meta.content = '#0e0b1a'; }
+  }
 };
 applyTheme();
 sysLight.addEventListener('change', () => applyTheme());
 function drawTheme() {
-  const pal = tStore('palette'), mode = tStore('mode'), acc = tStore('accent');
+  const pal = tStore('palette'), mode = tStore('mode'), acc = tStore('accent'), main = tStore('main');
   const sw = (kind, v, n, c, on) => '<button class="sw' + (on ? ' on' : '') + '" data-' + kind + '="' + v + '" title="' + n + '" style="--c:' + c + '"><span></span>' + n + '</button>';
-  $('themeBody').innerHTML = '<div class="themeSub">Color</div><div class="swatches">' + PALETTES.map(([n, v, c]) => sw('palette', v, n, c, v === pal)).join('') + '</div>'
+  $('themeBody').innerHTML = '<div class="themeSub">Color</div><div class="swatches">' + PALETTES.map(([n, v, c]) => sw('palette', v, n, c, v === pal)).join('')
+    + '<label class="sw custom' + (pal === 'custom' ? ' on' : '') + '" title="Make the whole theme from one color"><input type="color" id="mainPick" value="' + (main || '#9b6bff') + '"><span style="display:none"></span>Custom…</label></div>'
     + '<div class="themeSub">Light or dark</div><div class="swatches">' + MODES.map(([n, v]) => sw('mode', v, n, v === 'dark' ? '#18151f' : v === 'light' ? '#f3f1f7' : 'linear-gradient(90deg,#f3f1f7 50%,#18151f 50%)', v === mode)).join('') + '</div>'
     + '<div class="themeSub">Accent (buttons, highlights)</div><div class="swatches">' + ACCENTS.map(([n, c]) => sw('accent', c, n, c || 'var(--accent)', c === acc)).join('')
     + '<label class="sw custom' + (acc && !ACCENTS.some(a => a[1] === acc) ? ' on' : '') + '"><input type="color" id="accentPick" value="' + (acc || '#9b6bff') + '"><span style="display:none"></span>Custom…</label></div>';
+  // Custom main color: the whole theme is made from it, with its own accent (an accent picked afterwards still wins).
+  $('mainPick').addEventListener('input', e => {
+    if (tStore('palette') !== 'custom') tSave('accent', '');
+    tSave('main', e.target.value); tSave('palette', 'custom'); applyTheme();
+    $('themeBody').querySelectorAll('[data-palette]').forEach(b => b.classList.remove('on')); e.target.parentElement.classList.add('on');
+  });
   $('accentPick').addEventListener('input', e => { tSave('accent', e.target.value); applyTheme(); $('themeBody').querySelectorAll('[data-accent]').forEach(b => b.classList.remove('on')); e.target.parentElement.classList.add('on'); });
 }
 $('themeBody').addEventListener('click', e => {
@@ -4862,7 +4888,7 @@ function unGarble(x) {
     },
   };
   // Settings: the newest change of each one wins (volume stays per device).
-  const SET_NAMES = { rw_palette: 'Theme color', rw_mode: 'Light or dark', rw_accent: 'Accent color', rw_srcs: 'Directories searched', rw_svcs: 'Music service tabs', rw_favsort: 'Favorites order', rw_time: 'Song time style', rw_picksort: 'Search pills order', rw_picksrev: 'Search pills reversed', rw_secorder: 'Search sections order', rw_scsort: 'SoundCloud lists order', rw_bcsort: 'Bandcamp albums order', rw_recorder: 'Recent sections order' };
+  const SET_NAMES = { rw_palette: 'Theme color', rw_mode: 'Light or dark', rw_accent: 'Accent color', rw_main: 'Custom main color', rw_srcs: 'Directories searched', rw_svcs: 'Music service tabs', rw_favsort: 'Favorites order', rw_time: 'Song time style', rw_picksort: 'Search pills order', rw_picksrev: 'Search pills reversed', rw_secorder: 'Search sections order', rw_scsort: 'SoundCloud lists order', rw_bcsort: 'Bandcamp albums order', rw_recorder: 'Recent sections order' };
   const setAt = () => readJSON('rw_set_at', {});
   K.settings = {
     file: 'settings', what: 'settings', count: () => Object.keys(setAt()).length,
