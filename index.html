@@ -458,9 +458,11 @@
   .songHits h4 { margin: 14px 2px 6px; color: var(--muted); font-size: .85rem; font-weight: 600; }
   .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); gap: 6px; margin-bottom: 14px; }
   .sw { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); cursor: pointer; font-size: .88rem; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }   /* one line, same size in every box */
-  .sw span { width: 18px; height: 18px; border-radius: 50%; background: var(--c); flex: none; border: 1px solid rgba(128, 128, 128, .35); }
+  /* the ring sits inside the dot (a border clipped the split Like-the-system dot) */
+  .sw span { width: 18px; height: 18px; border-radius: 50%; background: var(--c); flex: none; box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .45); }
   .sw.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-  .sw.custom input { width: 24px; height: 24px; border: 0; padding: 0; background: none; cursor: pointer; }
+  .sw.custom input { width: 18px; height: 18px; flex: none; border: 0; padding: 0; border-radius: 50%; background: none; cursor: pointer; }
+  .sw.custom input::-webkit-color-swatch-wrapper { padding: 0; } .sw.custom input::-webkit-color-swatch { border: 0; border-radius: 50%; }
   .themeSub { color: var(--muted); font-size: .85rem; margin: 0 0 6px; }
   #diagText { width: 100%; height: 50dvh; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; font: 12px/1.35 ui-monospace, Consolas, monospace; padding: 8px; }
 </style>
@@ -653,7 +655,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.49.0';
+const VERSION = '1.49.1';
 // The player's height, so ‹ Back rows can stay right under it.
 (() => {
   const top = document.querySelector('header.top');
@@ -722,18 +724,20 @@ function drawTheme() {
     + '<div class="themeSub">Light or dark</div><div class="swatches">' + MODES.map(([n, v]) => sw('mode', v, n, v === 'dark' ? '#18151f' : v === 'light' ? '#f3f1f7' : 'linear-gradient(90deg,#f3f1f7 50%,#18151f 50%)', v === mode)).join('') + '</div>'
     + '<div class="themeSub">Accent (buttons, highlights)</div><div class="swatches">' + ACCENTS.map(([n, c]) => sw('accent', c, n, c || 'var(--accent)', c === acc)).join('')
     + '<label class="sw custom' + (acc && !ACCENTS.some(a => a[1] === acc) ? ' on' : '') + '"><input type="color" id="accentPick" value="' + (acc || '#9b6bff') + '"><span style="display:none"></span>Custom…</label></div>';
-  // Custom main color: the whole theme is made from it, with its own accent (an accent picked afterwards still wins).
-  $('mainPick').addEventListener('input', e => {
-    if (tStore('palette') !== 'custom') tSave('accent', '');
-    tSave('main', e.target.value); tSave('palette', 'custom'); applyTheme();
-    $('themeBody').querySelectorAll('[data-palette]').forEach(b => b.classList.remove('on')); e.target.parentElement.classList.add('on');
-  });
+  // Custom main color: the whole theme is made from it. A tap on Custom… switches back to the saved color right away
+  // (the picker only reports a change when the color changes); a picked accent stays picked.
+  const useMain = v => {
+    tSave('main', v); tSave('palette', 'custom'); applyTheme();
+    $('themeBody').querySelectorAll('[data-palette]').forEach(b => b.classList.remove('on')); $('mainPick').parentElement.classList.add('on');
+  };
+  $('mainPick').addEventListener('click', e => { if (tStore('main') && tStore('palette') !== 'custom') useMain(tStore('main')); });
+  $('mainPick').addEventListener('input', e => useMain(e.target.value));
   $('accentPick').addEventListener('input', e => { tSave('accent', e.target.value); applyTheme(); $('themeBody').querySelectorAll('[data-accent]').forEach(b => b.classList.remove('on')); e.target.parentElement.classList.add('on'); });
 }
 $('themeBody').addEventListener('click', e => {
   const b = e.target.closest('button.sw');
   if (!b) return;
-  if (b.dataset.palette != null) { tSave('palette', b.dataset.palette); tSave('accent', ''); }   // a new color brings its own accent
+  if (b.dataset.palette != null) tSave('palette', b.dataset.palette);   // a picked accent stays; "Theme's own" follows the new color
   else if (b.dataset.mode != null) tSave('mode', b.dataset.mode);
   else if (b.dataset.accent != null) tSave('accent', b.dataset.accent);
   applyTheme(); drawTheme();
