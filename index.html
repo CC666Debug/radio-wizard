@@ -82,9 +82,10 @@
   .logo { width: 38px; height: 38px; border-radius: 10px; flex: none; }
   h1 {
     margin: 0; flex: 1 1 auto; min-width: 0; white-space: nowrap; font: 700 clamp(.8rem, 4.6vw, 1.35rem)/1 "Cinzel Decorative", Georgia, serif; letter-spacing: .5px;
-    /* Blended in OKLCH: any two colors pass through clean, bright in-between shades (sRGB went muddy grey between far-apart colors). */
-    background: linear-gradient(90deg in oklch, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent;
   }
+  /* Colors on the word itself (the h1 is wider than the word, so the end color used to land past the text), blended in
+     OKLCH: any two colors pass through clean in-between shades (sRGB went muddy grey between far-apart colors). */
+  h1 span { background: linear-gradient(90deg in oklch, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .castBtn {
     display: flex; align-items: center; gap: 6px; max-width: 46%; flex: 0 1 auto;
     border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 7px 12px; cursor: pointer;
@@ -475,7 +476,7 @@
   <header class="top">
     <div class="titleRow">
       <img class="logo" src="icon-192.png" alt="">
-      <h1>RadioWizard</h1>
+      <h1><span>RadioWizard</span></h1>
       <button class="iconBtn" id="bkBtn" type="button" title="Backups"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg></button>
       <button class="iconBtn" id="themeBtn" type="button" title="Light or dark (hold or right-click for colors)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path id="themeIcon" d=""/></svg></button>
       <button class="castBtn" id="castBtn" type="button" title="Cast to a speaker">
@@ -655,7 +656,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.49.1';
+const VERSION = '1.49.2';
 // The player's height, so ‹ Back rows can stay right under it.
 (() => {
   const top = document.querySelector('header.top');
@@ -703,8 +704,12 @@ const sysLight = matchMedia('(prefers-color-scheme: light)');
 let applyTheme = function () {
   const d = document.documentElement, pal = tStore('palette'), mode = tStore('mode'), acc = tStore('accent'), main = tStore('main');
   if (pal && !(pal === 'custom' && !main)) d.dataset.palette = pal; else delete d.dataset.palette;
-  if (main) d.style.setProperty('--main', main); else d.style.removeProperty('--main');
   const light = mode === 'light' || (!mode && sysLight.matches);
+  if (main) d.style.setProperty('--main', main); else d.style.removeProperty('--main');
+  // Custom color + a picked accent: the second color (title end, highlights) is the custom color itself, so the title
+  // runs from the accent to it (before: a shade made from the custom color, which could land next to the accent).
+  if (pal === 'custom' && main && acc) d.style.setProperty('--accent-2', light ? 'oklch(from var(--main) min(l, .5) max(c, .08) h)' : 'oklch(from var(--main) max(l, .72) max(c, .08) h)');
+  else d.style.removeProperty('--accent-2');
   if (light) d.dataset.mode = 'light'; else delete d.dataset.mode;
   if (acc) d.style.setProperty('--accent', acc); else d.style.removeProperty('--accent');
   const meta = document.querySelector('meta[name=theme-color]');
