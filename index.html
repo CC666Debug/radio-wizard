@@ -656,7 +656,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.49.3';
+const VERSION = '1.50.0';
 // The player's height, so ‹ Back rows can stay right under it.
 (() => {
   const top = document.querySelector('header.top');
@@ -2091,6 +2091,7 @@ async function loadOnSpeaker(st, links) {
   safeSet('rw_cast', l.url);
   try { localStorage.removeItem('rw_cast_m'); localStorage.removeItem('rw_cast_q'); } catch (e) {}
   kickStart();
+  hangSend(st.key || st.name, session.getCastDevice().friendlyName);
   session.loadMedia(req).then(() => {
     diag('speaker accepted after ' + ((performance.now() - t) / 1000).toFixed(2) + 's'); kickStart();
   }).catch(err => {
@@ -2114,6 +2115,62 @@ function watchStall() {
     nudges++;
     diag('speaker still buffering after ' + NUDGE_AFTER / 1000 + ' s (left alone)');
   }, NUDGE_AFTER);
+}
+// A stuck speaker or group (12-21 log: one group took every station and hung on "buffering", while another group played
+// the same one in a second; rebooting its speakers fixed it). One station that hangs can be the station's fault, so
+// only two different ones in a row on the same speaker count as stuck. Anything that plays there clears it.
+const HANG_MSG = 15000, HANG_MIN = 6000, HANG_KEEP = 30 * 60e3;
+let hangTimer = null, hangShown = false;
+function hangRead() { try { return JSON.parse(safeGet('rw_hang')) || {}; } catch (e) { return {}; } }
+function hangSave(h) { try { localStorage.setItem('rw_hang', JSON.stringify(h)); } catch (e) {} }
+function hangSay(dev, n) {
+  showNotice(n >= 2
+    ? dev + ' looks stuck: ' + n + ' stations in a row wouldn’t start on it. Try another speaker or group. To fix it, reboot it in the Google Home app (for a group, reboot each speaker in it).'
+    : 'No sound from ' + dev + ' yet. Try another station. If that one hangs too, the speaker is probably stuck.');
+  clearTimeout(noticeTimer);   // stays until it plays or you close it
+  hangShown = true;
+  diag('told: ' + dev + (n >= 2 ? ' looks stuck, ' + n + ' in a row' : ' has no sound yet'));
+}
+// The station that was sent last never got past buffering: note it. Returns true when it wasn't counted before.
+function hangCount(h) {
+  const p = h.p; if (!p || !p.buf || (p.end || Date.now()) - p.at < HANG_MIN) return false;
+  if (h.dev !== p.dev || Date.now() - (h.at || 0) > HANG_KEEP) { h.dev = p.dev; h.keys = []; }
+  h.at = Date.now();
+  if (h.keys.includes(p.key)) return false;
+  h.keys.push(p.key); return true;
+}
+function hangSend(key, dev) {
+  const h = hangRead(), now = Date.now(), PS = chrome.cast.media.PlayerState;
+  if (h.p && h.p.key === key && h.p.dev === dev && !h.p.end && now - h.p.at < 60000) return;   // the same one's next link
+  const added = hangCount(h);
+  h.p = { key, dev, at: now, buf: player.playerState === PS.BUFFERING };
+  hangSave(h);
+  if (added && h.dev === dev && h.keys.length >= 2) hangSay(dev, h.keys.length);
+  clearTimeout(hangTimer);
+  hangTimer = setTimeout(() => {
+    const g = hangRead();
+    if (!g.p || g.p.at !== now || g.p.end || player.playerState !== PS.BUFFERING) return;
+    hangCount(g); hangSave(g);
+    hangSay(dev, g.keys.length);
+  }, HANG_MSG);
+}
+function hangState() {
+  const PS = chrome.cast.media.PlayerState, h = hangRead();
+  if (player.playerState === PS.PLAYING) {
+    clearTimeout(hangTimer);
+    if (h.p || h.keys) hangSave({});
+    if (hangShown) { hangShown = false; hideNotice(); }
+    return;
+  }
+  if (!h.p) return;
+  if (player.playerState === PS.BUFFERING) { h.p.buf = true; h.p.end = 0; }
+  else if (player.playerState === PS.PAUSED) h.p = null;
+  else {
+    const s = ctx.getCurrentSession(), m = s && s.getMediaSession && s.getMediaSession();
+    if (m && m.idleReason === chrome.cast.media.IdleReason.ERROR) h.p = null;   // it failed outright: not a stuck speaker
+    else if (!h.p.end) h.p.end = Date.now();
+  }
+  hangSave(h);
 }
 let lastSpeakerState = null;
 // RW reopened while the speaker plays the song it sent before: pick that song (and its album / list / playlist /
@@ -2208,6 +2265,7 @@ function onSpeakerState() {
   diag('speaker player: ' + (player.playerState || 'none') + (player.playerState === PS.IDLE && media && media.idleReason ? ' (' + media.idleReason + ')' : ''));
   watchStall();
   lastSpeakerState = player.playerState;
+  hangState();
   if (!bc && speakerHasLast()) adoptSpeakerMusic();
   if (bc && bc.where === 'speaker') { bcSpeakerState(media); return; }
   if (player.playerState === PS.PLAYING) {
@@ -2738,7 +2796,7 @@ function bcLoadSpeaker(pos, seek) {
   bc.queued = q ? null : undefined;
   bc.sent = t.url;
   safeSet('rw_cast_m', JSON.stringify({ url: t.url, at: Date.now() - (pos || 0) * 1000 }));   // so a reopened RW knows the speaker is playing this song
-  if (!seek) castQAdd(t, true);
+  if (!seek) { castQAdd(t, true); hangSend('song ' + t.artist + ' – ' + t.title, session.getCastDevice().friendlyName); }
   const b = bc;
   session.loadMedia(req).then(() => {
     diag('speaker accepted the song');
