@@ -656,7 +656,7 @@
 
 <script>
 'use strict';
-const VERSION = '1.50.0';
+const VERSION = '1.51.0';
 // The player's height, so ‹ Back rows can stay right under it.
 (() => {
   const top = document.querySelector('header.top');
@@ -2191,12 +2191,18 @@ let dropResume = null, noDevAt = 0;
 const droppedOff = d => d.gone || d.at - noDevAt < 15000;
 function resumeAfterDrop() {
   const d = dropResume; dropResume = null;
-  if (!d || Date.now() - d.at > 3 * 3600e3) return;
+  if (!d) return;
+  // 1.51.0 (12-30: Reverend came back after 24 min and the music started by itself): only a short drop picks the music
+  // up again; after a longer one RW is connected and waits for Play.
+  const tooLate = () => Date.now() - d.at > 5 * 60e3;
+  const wait = () => diag('rejoined after ' + Math.round((Date.now() - d.at) / 60000) + ' min: waiting for Play, not starting by itself');
+  if (tooLate()) { wait(); return; }
   if (!droppedOff(d)) { diag('rejoined: the speaker never left the network (stopped on purpose?), not restarting'); return; }
   setTimeout(() => {
     if (!ctx || !ctx.getCurrentSession() || !player) return;
     const ps = player.playerState;
     if (player.mediaInfo && ps && ps !== 'IDLE') { diag('rejoined: the speaker is already playing, left alone'); return; }
+    if (tooLate()) { wait(); return; }   // this timer can run very late when the phone slept
     if (d.st) { diag('rejoined: starting ' + d.st.name + ' again'); loadOnSpeaker(d.st); }
     else if (bc) { diag('rejoined: starting the song again at ' + Math.round(d.pos) + ' s'); audio.pause(); bc.where = 'speaker'; bcLoadSpeaker(d.pos); }
     renderBar();
@@ -2777,7 +2783,7 @@ function bcLoadSpeaker(pos, seek) {
   if (!session || !t) return;
   bc.where = 'speaker';
   if (seek) {   // a jump in the same song: the speaker often doesn't report any change, so don't wait for one
-    bcClock.pos = pos || 0; bcClock.paused = seek.paused; bcClock.start = performance.now() - bcClock.pos * 1000;
+    bcClock.pos = pos || 0; bcClock.paused = seek.paused; bcClock.start = Date.now() - bcClock.pos * 1000;
   } else { bc.state = 'starting'; bcClock.start = 0; bcClock.pos = pos || 0; bcClock.paused = true; }
   const info = new chrome.cast.media.MediaInfo(t.url, t.mime || 'audio/mpeg');
   info.streamType = chrome.cast.media.StreamType.BUFFERED;
@@ -2826,7 +2832,7 @@ async function bcQueueFill() {
       }
       const t = b.queue[j];
       // when it would start: the rest of this song plus the ones queued before it
-      let wait = Math.max(0, (bcTrack() && bcTrack().dur || 0) - (bcClock.start && !bcClock.paused ? (performance.now() - bcClock.start) / 1000 : bcClock.pos));
+      let wait = Math.max(0, (bcTrack() && bcTrack().dur || 0) - (bcClock.start && !bcClock.paused ? (Date.now() - bcClock.start) / 1000 : bcClock.pos));
       for (let k = b.i + 1; k < j; k++) wait += b.queue[k].dur || 240;
       if (t.sc && !helperOk && wait * 1000 > SC_LIFE - 60e3) {   // SoundCloud links die ~5 min after fetching: get it shortly before it starts
         clearTimeout(b.qTimer);
@@ -2857,7 +2863,7 @@ function bcQueueSync() {
   if (bcTrack().skip) { diag('speaker reached a song taken out in Up next: skipping it'); bcNext(); return; }
   scTopUp(bc);
   safeSet('rw_cast_m', JSON.stringify({ url: cid, at: Date.now() }));
-  bcClock.start = performance.now(); bcClock.pos = 0; bcClock.paused = false;
+  bcClock.start = Date.now(); bcClock.pos = 0; bcClock.paused = false;
   diag('speaker moved on to ' + bcTrack().title);
   bcHeard(); saveLast(); renderBar();
   if ((tab === 'bc' && bcAlbum) || (tab === 'sc' && scAlbum)) render();
@@ -3829,7 +3835,9 @@ async function lookUpSong(st, url) {
 }
 
 // Watches the station being played (here or on the speaker) and checks its song every 20 seconds.
-let songWatchKey = '';
+// 1.51.0 (12-30 log): Android runs no page timers at all while the app is behind another one or the screen is off, so the
+// title stayed on an old song. songNow() asks right away: on coming back to the app, and when the phone app says the screen came on.
+let songWatchKey = '', songNow = () => {};
 function songWatch(st, url) {
   const key = st && url ? st.key + '|' + url : '';
   if (key && key === songWatchKey) return;   // already watching this one
@@ -3838,19 +3846,26 @@ function songWatch(st, url) {
   const tok = ++songWatchTok;
   clearTimeout(songTimer);
   if (!st || !url) { setSong('', '', 0, 0); return; }
-  let misses = 0;
+  let misses = 0, run = 0, asked = 0;
   const check = async () => {
     if (tok !== songWatchTok) return;
+    const me = ++run; asked = Date.now();
+    clearTimeout(songTimer);
+    songTimer = setTimeout(check, 90000);   // an answer that never comes must not end the checking
     const r = await lookUpSong(st, url);
-    if (tok !== songWatchTok) return;
+    if (tok !== songWatchTok || me !== run) return;
+    clearTimeout(songTimer);
     if (r) { misses = 0; const tt = cleanTitle(r.title); setSong(tt, st.name, r.starts || 0, r.ends || 0, tt !== song ? r.art || '' : ''); }
     else if (++misses === 3) diag('no song titles from ' + st.name);
     // laut.fm, AzuraCast and Live365 say when the song ends: check right after; otherwise every 20 seconds (less if it never answers).
     const wait = songEnds > Date.now() ? Math.min(songEnds - Date.now() + 1500, 60000) : misses >= 3 ? 60000 : 20000;
     songTimer = setTimeout(check, wait);
   };
+  songNow = () => { if (tok === songWatchTok && Date.now() - asked > 3000) check(); };
   check();
 }
+window.rwSongNow = () => { songNow(); drawClock(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) window.rwSongNow(); });
 function songStop() { songWatchKey = ''; songWatchTok++; clearTimeout(songTimer); setSong('', '', 0, 0); crowdWatch(null); }
 
 // How many people are listening, when the station tells (laut.fm, SomaFM, Icecast servers); checked every minute.
@@ -3966,16 +3981,17 @@ function songClock() {
     const t = bcTrack();
     let pos = 0;
     if (bc.where === 'here') pos = audio.currentTime || 0;
-    else if (bcClock.start) pos = bcClock.paused ? bcClock.pos : (performance.now() - bcClock.start) / 1000;
+    else if (bcClock.start) pos = bcClock.paused ? bcClock.pos : (Date.now() - bcClock.start) / 1000;
     return { pos, dur: t.dur || (bc.where === 'here' ? audio.duration : 0) || 0 };
   }
   if (song && songEnds > songStarts && songStarts) return { pos: (Date.now() - songStarts) / 1000, dur: (songEnds - songStarts) / 1000 };
   return null;
 }
 // On the speaker the app keeps its own count of where the song is (started, paused, resumed).
+// 1.51.0: by the clock on the wall (Date.now); performance.now() stands still while the phone sleeps, so the time fell behind.
 const bcClock = { start: 0, pos: 0, paused: false };
-function bcClockPlaying(fromPos) { if (bcClock.start && !bcClock.paused) return; bcClock.start = performance.now() - (fromPos != null ? fromPos : bcClock.pos) * 1000; bcClock.paused = false; }
-function bcClockPause() { if (bcClock.start && !bcClock.paused) { bcClock.pos = (performance.now() - bcClock.start) / 1000; bcClock.paused = true; } }
+function bcClockPlaying(fromPos) { if (bcClock.start && !bcClock.paused) return; bcClock.start = Date.now() - (fromPos != null ? fromPos : bcClock.pos) * 1000; bcClock.paused = false; }
+function bcClockPause() { if (bcClock.start && !bcClock.paused) { bcClock.pos = (Date.now() - bcClock.start) / 1000; bcClock.paused = true; } }
 function drawClock() {
   const c = songClock();
   if (!c || !isFinite(c.dur) || c.dur <= 0) { pEls.box.hidden = true; return; }
@@ -4144,7 +4160,7 @@ function goNext() { if (plCtx) plStep(1); else if (bc) bcNext(); else radioStep(
 function goPrev() {
   if (plCtx) { plStep(-1); return; }
   if (bc) {
-    const pos = bc.where === 'here' ? audio.currentTime : (bcClock.start ? (performance.now() - bcClock.start) / 1000 : 0);
+    const pos = bc.where === 'here' ? audio.currentTime : (bcClock.start ? (Date.now() - bcClock.start) / 1000 : 0);
     if (pos > 5 || bc.i === 0) bcGo(0);   // like a CD player: first back to the start of the song
     else { bc.i--; bcGo(0); }
     return;
